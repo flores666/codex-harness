@@ -1,0 +1,3 @@
+interface:
+  display_name: "Reference to 3D"
+  short_description: "Build Blender models and verify them with 50% overlays"
