@@ -5,6 +5,12 @@ model_verbosity = "low"
 personality = "pragmatic"
 service_tier = "default"
 web_search = "live"
+developer_instructions = """
+Before writing or modifying code:
+
+1. Identify existing mechanisms that can be reused.
+2. Determine the minimum changes necessary to fully solve the task.
+"""
 
 [features]
 js_repl = false
@@ -14,3 +20,54 @@ status_line = ["model-with-reasoning", "current-dir", "thread-name", "weekly-lim
 status_line_use_colors = true
 sidebar_width_percent = 46
 agents_overview_grouping = "project"
+
+[desktop]
+localeOverride = "en-US"
+followUpQueueMode = "steer"
+conversationDetailMode = "STEPS_PROSE"
+
+[desktop.open-in-target-preferences]
+global = "zed"
+
+[notice]
+hide_rate_limit_model_nudge = true
+
+[plugins."codex-app-tools@openai-bundled"]
+enabled = true
+
+[plugins."browser@openai-bundled"]
+enabled = true
+
+[plugins."visualize@openai-bundled"]
+enabled = true
+
+[plugins."documents@openai-primary-runtime"]
+enabled = true
+
+[plugins."pdf@openai-primary-runtime"]
+enabled = true
+
+[plugins."spreadsheets@openai-primary-runtime"]
+enabled = true
+
+[plugins."presentations@openai-primary-runtime"]
+enabled = true
+
+[plugins."template-creator@openai-primary-runtime"]
+enabled = true
+
+[plugins."unified-computer-use@openai-bundled"]
+enabled = true
+
+# The installer resolves these optional programs on the target machine.
+[mcp_servers.blender]
+command = "mcp-for-blender"
+
+[mcp_servers.blender.env]
+BLENDER_MCP_DISABLE_TELEMETRY = "1"
+
+[mcp_servers.sculta]
+command = "sculta-mcp"
+
+[mcp_servers.sculta.env]
+BLENDER_BIN = "blender"

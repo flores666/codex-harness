@@ -41,6 +41,82 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(len(list((self.profile / "backups").iterdir())), 1)
         self.assertFalse((self.home / ".caveman").exists())
 
+    def test_portable_settings_without_local_tools_or_permissions(self):
+        template = tomllib.loads((ROOT / "config/config.toml").read_text())
+        with patch.object(harness, "CONFIG", self.cfg), patch.object(harness.shutil, "which", return_value=None):
+            data = tomllib.loads(harness.config_with_defaults())
+        del template["mcp_servers"]
+        self.assertEqual(data, template)
+        self.assertEqual(len(data["plugins"]), 9)
+        self.assertEqual(data["desktop"]["open-in-target-preferences"]["global"], "zed")
+        self.assertIn("Identify existing mechanisms", data["developer_instructions"])
+        self.assertTrue(data["notice"]["hide_rate_limit_model_nudge"])
+        forbidden = {"approval_policy", "sandbox_mode", "sandbox_workspace_write", "permissions",
+                     "projects", "hooks", "marketplaces", "mcp_servers"}
+        self.assertFalse(forbidden.intersection(data))
+
+    def test_upgrade_custom_settings_and_preserve_local_choices(self):
+        self.profile.mkdir()
+        original = ('developer_instructions = "local rules"\n'
+                    'sandbox_mode = "workspace-write"\napproval_policy = "on-request"\n'
+                    '[sandbox_workspace_write]\nnetwork_access = false\n'
+                    '[desktop] # local\nlocaleOverride = "de-DE"\n'
+                    '[desktop.open-in-target-preferences]\nother = "editor"\n'
+                    '[plugins."browser@openai-bundled"]\nenabled = false\n'
+                    '[plugins."pdf@openai-primary-runtime"]\n# retain comment\n'
+                    '[plugins."other@local"]\nenabled = true\n'
+                    '[mcp_servers.blender]\ncommand = "my-launcher"\n')
+        self.cfg.write_text(original)
+        self.invoke("--skip-caveman")
+        merged = self.cfg.read_text()
+        data = tomllib.loads(merged)
+        self.assertEqual(data["developer_instructions"], "local rules")
+        self.assertEqual(data["desktop"]["localeOverride"], "de-DE")
+        self.assertEqual(data["desktop"]["open-in-target-preferences"], {"other": "editor", "global": "zed"})
+        self.assertFalse(data["plugins"]["browser@openai-bundled"]["enabled"])
+        self.assertTrue(data["plugins"]["pdf@openai-primary-runtime"]["enabled"])
+        self.assertTrue(data["plugins"]["other@local"]["enabled"])
+        self.assertEqual(data["sandbox_mode"], "workspace-write")
+        self.assertEqual(data["approval_policy"], "on-request")
+        self.assertFalse(data["sandbox_workspace_write"]["network_access"])
+        self.assertEqual(data["mcp_servers"]["blender"], {"command": "my-launcher"})
+        self.assertIn("# retain comment", merged)
+        self.invoke("--skip-caveman")
+        self.assertEqual(self.cfg.read_text(), merged)
+
+    def test_mcp_paths_resolved_on_target_machine(self):
+        commands = {"mcp-for-blender": "/local bin/mcp-for-blender", "sculta-mcp": "/bin/sculta-mcp"}
+        with patch.object(harness, "CONFIG", self.cfg), \
+                patch.object(harness.shutil, "which", side_effect=commands.get), \
+                patch.dict(os.environ, {"BLENDER_BIN": "/custom/Blender"}):
+            servers = tomllib.loads(harness.config_with_defaults())["mcp_servers"]
+            self.assertEqual(servers["blender"]["command"], commands["mcp-for-blender"])
+            self.assertEqual(servers["blender"]["env"], {"BLENDER_MCP_DISABLE_TELEMETRY": "1"})
+            self.assertNotIn("sculta", servers)
+            commands["/custom/Blender"] = "/custom/Blender"
+            servers = tomllib.loads(harness.config_with_defaults())["mcp_servers"]
+            self.assertEqual(servers["sculta"]["command"], commands["sculta-mcp"])
+            self.assertEqual(servers["sculta"]["env"]["BLENDER_BIN"], "/custom/Blender")
+
+    def test_merge_respects_toml_strings_and_table_styles(self):
+        source = ('developer_instructions = """\n[desktop]\nUse this section.\n"""\n'
+                  'mcp_servers = { existing = { command = "local" } }\n'
+                  'features.js_repl = true\n'
+                  '[ "desktop" ] # local\nlocaleOverride = "fr"\n'
+                  "[ plugins . 'my.plugin@example' ]\nother = true\n")
+        defaults = {"desktop": {"localeOverride": "en-US", "followUpQueueMode": "steer"},
+                    "features": {"js_repl": False, "example": True},
+                    "plugins": {"my.plugin@example": {"enabled": True}},
+                    "mcp_servers": {"blender": {"command": "mcp-for-blender"}}}
+        merged = harness.merge_defaults(source, defaults)
+        data = tomllib.loads(merged)
+        self.assertEqual(data["developer_instructions"], "[desktop]\nUse this section.\n")
+        self.assertEqual(data["desktop"], {"localeOverride": "fr", "followUpQueueMode": "steer"})
+        self.assertEqual(data["features"], {"js_repl": True, "example": True})
+        self.assertEqual(data["plugins"]["my.plugin@example"], {"other": True, "enabled": True})
+        self.assertEqual(data["mcp_servers"], {"existing": {"command": "local"}})
+        self.assertEqual(harness.merge_defaults(merged, defaults), merged)
+
     def test_merge_and_backup(self):
         skill = self.profile / "skills/vibecode-memory"
         skill.mkdir(parents=True)

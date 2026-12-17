@@ -53,31 +53,74 @@ def atomic_write(path, data, *, restore_from=None):
         Path(tmp.name).unlink(missing_ok=True)
 
 
+def toml_key(key):
+    return key if re.fullmatch(r"[a-zA-Z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def table_layout(text):
+    """Map table paths to header ends. Inline tables are closed to later additions."""
+    headers, inline = {}, set()
+    parent, start = (), 0
+    for match in re.finditer(r"(?m)^[ \t]*(?:\[.*|([^#=\n]+?)=[ \t]*\{.*)$", text):
+        try:
+            # A header inside a multiline value leaves the preceding TOML incomplete.
+            tomllib.loads(text[start:match.start()])
+            table = tomllib.loads(f"[{match[1]}]" if match[1] else match[0])
+        except tomllib.TOMLDecodeError:
+            continue
+        path = ()
+        while isinstance(table, dict) and table:
+            key, table = next(iter(table.items()))
+            path += (key,)
+        if match[1]:
+            inline.add(parent + path)
+        else:
+            parent = path
+            headers[path] = match.end()
+        start = match.end()
+    return headers, inline
+
+
 def merge_defaults(text, defaults):
-    """Only add missing keys. Keep comments, local overrides and table order."""
+    """Fill missing leaves without rewriting local tables, comments or Caveman markers."""
     current = tomllib.loads(text)
-    extra = []
-    for section, values in defaults.items():
-        if isinstance(values, dict):
-            local = current.setdefault(section, {})
-            require(isinstance(local, dict), f"Conflicting local [{section}] setting")
-            missing = {k: v for k, v in values.items() if k not in local}
-            if not missing:
-                continue
-            local.update(missing)
-            header = re.search(rf"(?m)^[ \t]*\[{re.escape(section)}\][ \t]*(?:#.*)?$", text)
-            prefix = "" if header else section + "."
-            lines = [f"{prefix}{k} = {json.dumps(v)}" for k, v in missing.items()]
-            if header:
-                pos = header.end()
-                text = text[:pos] + "\n" + "\n".join(lines) + text[pos:]
-            else:
-                extra.extend(lines)
-        elif section not in current:
-            current[section] = values
-            extra.append(f"{section} = {json.dumps(values)}")
-    if extra:
-        text = "\n".join(extra) + "\n\n" + text
+    headers, inline = table_layout(text)
+    insertions = {}
+    tables = {}
+
+    def merge(local, values, path=(), pos=0, prefix=""):
+        for key, value in values.items():
+            name = toml_key(key)
+            if isinstance(value, dict):
+                parts = (*path, key)
+                if parts in inline:
+                    continue
+                if key not in local:
+                    local[key] = {}
+                    merge(local[key], value, parts, None)
+                    continue
+                require(isinstance(local[key], dict), f"Conflicting local [{'.'.join(parts)}] setting")
+                if parts in headers:
+                    merge(local[key], value, parts, headers[parts])
+                else:
+                    # The local file may declare this table implicitly through dotted keys.
+                    merge(local[key], value, parts, pos, prefix + name + ".")
+            elif key not in local:
+                local[key] = value
+                lines = tables.setdefault(path, []) if pos is None else insertions.setdefault(pos, [])
+                lines.append(f"{prefix}{name} = {json.dumps(value, ensure_ascii=False)}")
+
+    merge(current, defaults)
+    for pos, lines in sorted(insertions.items(), reverse=True):
+        extra = "\n".join(lines)
+        if pos:
+            text = text[:pos] + "\n" + extra + text[pos:]
+        else:
+            text = extra + "\n" + text
+    for path, lines in tables.items():
+        if text and not text.endswith("\n"):
+            text += "\n"
+        text += f"\n[{'.'.join(map(toml_key, path))}]\n" + "\n".join(lines) + "\n"
     require(tomllib.loads(text) == current, "Cannot safely merge the local TOML layout")
     return text
 
@@ -285,9 +328,24 @@ def verify(binaries=None, *, start_proxy=False):
 
 
 def config_with_defaults():
-    template = (ROOT / "config/config.toml").read_text(encoding="utf-8")
+    defaults = tomllib.loads((ROOT / "config/config.toml").read_text(encoding="utf-8"))
     current = read(CONFIG)
-    return merge_defaults(current, tomllib.loads(template)) if current else template
+    existing = tomllib.loads(current).get("mcp_servers", {})
+    # Treat a locally configured server as a unit, including its command and environment.
+    for name, server in defaults.pop("mcp_servers", {}).items():
+        if name in existing:
+            continue
+        command = shutil.which(server["command"])
+        if not command or not os.path.isabs(command):
+            continue
+        server["command"] = command
+        if name == "sculta":
+            blender = shutil.which(os.getenv("BLENDER_BIN") or server["env"]["BLENDER_BIN"])
+            if not blender or not os.path.isabs(blender):
+                continue
+            server["env"]["BLENDER_BIN"] = blender
+        defaults.setdefault("mcp_servers", {})[name] = server
+    return merge_defaults(current, defaults)
 
 
 @contextmanager
