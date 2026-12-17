@@ -1,0 +1,16 @@
+# Defaults for a new Codex profile. Existing local values take precedence.
+model = "gpt-6.3-astra"
+model_reasoning_effort = "xhigh"
+model_verbosity = "low"
+personality = "pragmatic"
+service_tier = "default"
+web_search = "live"
+
+[features]
+js_repl = false
+
+[tui]
+status_line = ["model-with-reasoning", "current-dir", "thread-name", "weekly-limit", "used-tokens", "git-branch"]
+status_line_use_colors = true
+sidebar_width_percent = 46
+agents_overview_grouping = "project"

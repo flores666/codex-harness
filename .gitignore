@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.codex/
+.caveman/
+.caveman-cloud/
+auth.json
+ccr.db*
