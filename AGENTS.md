@@ -3,6 +3,10 @@
 If `docs/vibecode-memory/INDEX.md` exists, read it at the
 start of a project task. Load relevant notes on demand.
 
+Never compile Visual Basic source. Before running a build or test command,
+make sure it cannot compile a Visual Basic project (`.vbproj`), including
+through a solution or project reference.
+
 # SKILLS
 
 Use the `vibecode-memory` skill when you discover
